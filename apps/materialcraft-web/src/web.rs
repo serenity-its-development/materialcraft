@@ -26,7 +26,7 @@ pub fn start() {
             log::error!("no document");
             return;
         };
-        let result = match document.get_element_by_id(CANVAS_ID).and_then(|e| e.dyn_into::<web_sys::HtmlCanvasElement>().ok()) {
+        let result = match crate::carrier::canvas(CANVAS_ID) {
             Some(canvas) => run(canvas, bridge.clone()).await,
             None => Err(format!("the page has no <canvas id=\"{CANVAS_ID}\">")),
         };
@@ -58,7 +58,9 @@ async fn run(canvas: web_sys::HtmlCanvasElement, bridge: Option<crate::host::Bri
     {
         create.instance_descriptor.backends = eframe::wgpu::Backends::GL;
     }
-    eframe::WebRunner::new()
+    let runner = eframe::WebRunner::new();
+    crate::carrier::keep(&runner);
+    runner
         .start(
             canvas,
             options,
