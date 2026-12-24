@@ -267,8 +267,32 @@ fn menu_item(app: &mut MaterialCraftApp, ctx: &egui::Context, ui: &mut egui::Ui,
     }
 }
 
+/// Ctrl+S pressed inside a field or an open menu: the field gives up the keyboard, so it keeps what was typed, and the save runs on the next
+/// frame (true). Ignoring it, as the other shortcuts are ignored there, looks like a save and loses the work.
+fn save_from_field(ctx: &egui::Context) -> bool {
+    let pending = egui::Id::new("oneos.save-from-field");
+    if ctx.data_mut(|d| d.remove_temp::<bool>(pending)).is_some() {
+        return true;
+    }
+    let held = ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx);
+    let save = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::S);
+    if held && ctx.input_mut(|i| !i.modifiers.shift && !i.modifiers.alt && i.consume_shortcut(&save)) {
+        ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+        ctx.data_mut(|d| d.insert_temp(pending, true));
+        ctx.request_repaint();
+    }
+    false
+}
+
 /// Dispatch shortcuts unless a widget or popup owns the keyboard
 pub fn shortcuts(app: &mut MaterialCraftApp, ctx: &egui::Context) {
+    if save_from_field(ctx) {
+        invoke(app, ctx, "file.save");
+    }
     if ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx) {
         return;
     }
@@ -340,5 +364,39 @@ mod tests {
         // Almost every item is live
         let live = CATALOG.iter().filter(|i| i.label != "-" && implemented(i.id)).count();
         assert!(live + 1 >= CATALOG.iter().filter(|i| i.label != "-").count());
+    }
+}
+
+#[cfg(test)]
+mod save_from_field_tests {
+    #[test]
+    fn ctrl_s_in_a_field_saves_once_the_field_let_go() {
+        // (the field had focus at the end, its text was committed, saves)
+        let saves = std::rc::Rc::new(std::cell::Cell::new((0, 0)));
+        let seen = saves.clone();
+        let mut text = String::from("name");
+        let mut frame = 0;
+        let mut h = egui_kittest::Harness::new_ui(move |ui| {
+            let (mut n, mut lost) = seen.get();
+            if super::save_from_field(ui.ctx()) {
+                assert_eq!(lost, 1, "the field lets go before the save");
+                n += 1;
+            }
+            let name = ui.label("Name").id;
+            let r = ui.text_edit_singleline(&mut text).labelled_by(name);
+            if frame == 0 {
+                r.request_focus();
+            }
+            frame += 1;
+            lost += i32::from(r.lost_focus());
+            seen.set((n, lost));
+        });
+        h.run_steps(3);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+        h.run_steps(4);
+        assert_eq!(saves.get().0, 1, "one press, one save");
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+        h.run_steps(3);
+        assert_eq!(saves.get().0, 1, "with no field focused the ordinary shortcut has it");
     }
 }
